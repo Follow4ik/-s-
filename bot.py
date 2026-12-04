@@ -554,15 +554,6 @@ async def del_user_note(user_id: int):
 
 WELCOME_TEXT = """Здравствуй, с тобой на связи бот «небо отчуждение»
 
-Правила:
-1. Не просить у админов юзы
-2. Не оскорблять админов
-3. Не кидать 18+
-4. Не затрагивать политику
-5. Не спамить
-6. Тег писать не обязательно
-7. Если вы неправильно написали имя админа, продублируйте снова с правильным именем
-
 Также хочу напомнить, что у нас есть:
 • ТГК — @sky_of_alienation
 • Бот для анкет — @sky_of_alienation_ankety_bot
@@ -598,6 +589,7 @@ class PanelStates(StatesGroup):
     waiting_hi_text = State()
     waiting_profile_photo = State()
     waiting_profile_about = State()
+    waiting_owner_photo = State()
     waiting_note_tag = State()
     waiting_note_text = State()
     waiting_user_note = State()
@@ -1675,6 +1667,23 @@ async def get_avatar(file_id):
     return data
 
 
+async def admin_avatar(a):
+    """Фото админа: загруженное им, а если нет — фото из его профиля Telegram."""
+    data = await get_avatar(a.get("avatar_file_id"))
+    if data:
+        return data
+    row = await q1("SELECT user_id FROM users WHERE role='admin' AND bound_tag=? LIMIT 1", (a["tag"],))
+    if not row:
+        return None
+    try:
+        ph = await bot.get_user_profile_photos(row["user_id"], limit=1)
+        if ph.total_count:
+            return await get_avatar(ph.photos[0][-1].file_id)
+    except Exception as e:
+        logger.info("Фото профиля недоступно: %s", e)
+    return None
+
+
 def add_sos(b):
     b.button(text=SOS_BTN_TEXT, callback_data="sos")
 
@@ -1838,7 +1847,7 @@ async def pk_render(cat, shift, gender, idx):
     idx %= total
     a = res[idx]
     d = card_data(a, a["tag"] in on)
-    img = render_card(d, await get_avatar(a.get("avatar_file_id")))
+    img = render_card(d, await admin_avatar(a))
     return img, card_caption(a, d, stats=img is None), pk_kb(cat, shift, gender, idx, total, a["tag"]), False
 
 
@@ -2112,11 +2121,19 @@ async def private_msg(message: Message, state: FSMContext):
 
     await mark_active(user_id)
 
+    if (message.text or "").strip() == "Отмена":
+        await message.answer("Отменено.", reply_markup=user_menu_kb())
+        return
+
     if message.text and await handle_user_menu(message, user):
         return
 
     topic_id, is_new = await ensure_topic_for_user(message, user)
     user = await get_user(user_id)
+
+    if user and user.get("role") in ("admin", "owner") and user.get("mode") in (None, "none"):
+        await set_user_field(user_id, "mode", "universal")   # админам приветствие и выбор не показываем
+        user = await get_user(user_id)
 
     if is_new:
         await message.answer(WELCOME_TEXT, reply_markup=mode_kb())
@@ -2587,7 +2604,7 @@ async def a_p_view(callback: CallbackQuery):
     sh = await get_shift(tag)
     on = bool(sh and sh["started_at"] and sh["day"] == today_str())
     d = card_data(a, on)
-    img = render_card(d, await get_avatar(a.get("avatar_file_id")))
+    img = render_card(d, await admin_avatar(a))
     if img:
         await callback.message.answer_photo(BufferedInputFile(img, "admin.png"),
                                             caption=card_caption(a, d), parse_mode=ParseMode.HTML)
@@ -2841,6 +2858,7 @@ async def adm_detail_view(tag: str):
             f"Последний визит: {seen}")
     b = InlineKeyboardBuilder()
     b.button(text=f"🎖 Ранг: {admin_rank(a)}", callback_data=f"own:rank:{tag}")
+    b.button(text="📷 Фото админа", callback_data=f"own:photo:{tag}")
     b.button(text="✏️ Норма (минуты)", callback_data=f"own:norm:{tag}")
     b.button(text=f"{'🔕 Выкл' if a['notify'] else '🔔 Вкл'} уведомления",
              callback_data=f"own:ntf:{tag}")
@@ -2862,6 +2880,37 @@ async def own_adm_detail(callback: CallbackQuery):
         return
     await callback.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
     await callback.answer()
+
+
+@router_panels.callback_query(F.data.startswith("own:photo:"))
+async def own_photo(callback: CallbackQuery, state: FSMContext):
+    tag = callback.data.split(":", 2)[2]
+    await state.set_state(PanelStates.waiting_owner_photo)
+    await state.update_data(photo_tag=tag)
+    await callback.message.answer(f"Пришли фото для #{tag}.\nИли Отмена", reply_markup=cancel_kb())
+    await callback.answer()
+
+
+@router_panels.message(PanelStates.waiting_owner_photo, F.photo)
+async def own_photo_do(message: Message, state: FSMContext):
+    tag = (await state.get_data()).get("photo_tag")
+    await state.clear()
+    if not tag or not await get_admin(tag):
+        await message.answer("Админ не найден.", reply_markup=user_menu_kb())
+        return
+    await run("UPDATE admins SET avatar_file_id=? WHERE tag=?", (message.photo[-1].file_id, tag))
+    await message.answer(f"✅ Фото для #{tag} сохранено.", reply_markup=user_menu_kb())
+    text, kb = await adm_detail_view(tag)
+    await message.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+
+
+@router_panels.message(PanelStates.waiting_owner_photo)
+async def own_photo_other(message: Message, state: FSMContext):
+    if (message.text or "").strip() == "Отмена":
+        await state.clear()
+        await message.answer("Отменено.", reply_markup=user_menu_kb())
+        return
+    await message.answer("Нужно именно фото (не файл). Или Отмена.")
 
 
 @router_panels.callback_query(F.data.startswith("own:rank:"))
