@@ -1554,10 +1554,23 @@ def _to_png(img, S) -> bytes:
     return out.getvalue()
 
 
+_LAST_RENDER_ERROR = ""
+
+
 def render_card(d: dict, avatar=None):
-    """Карточка админа как картинка. None, если нет Pillow."""
+    """Карточка админа как картинка. None, если нет Pillow или рисование не удалось."""
+    global _LAST_RENDER_ERROR
     if not PIL_OK:
         return None
+    try:
+        return _render_card_impl(d, avatar)
+    except Exception as e:
+        _LAST_RENDER_ERROR = f"{type(e).__name__}: {e}"
+        logger.exception("Не удалось нарисовать карточку")
+        return None
+
+
+def _render_card_impl(d: dict, avatar=None):
     S = 2
     img, dr = _base_canvas(S)
     grey = (112, 122, 148)
@@ -1919,6 +1932,31 @@ async def pk_callback(callback: CallbackQuery):
     except TelegramBadRequest as e:
         logger.info("pk edit: %s", e)
     await callback.answer()
+
+
+@router_user.message(Command("cardtest"), F.chat.type == "private")
+async def cardtest_cmd(message: Message):
+    """Проверка: работает ли рисование карточек на этом сервере."""
+    u = await get_user(message.from_user.id)
+    if not u or u.get("role") not in ("admin", "owner"):
+        return
+    lines = [f"Pillow: {'установлен ✅' if PIL_OK else 'НЕ установлен ❌ (добавь pillow в requirements.txt)'}"]
+    if PIL_OK:
+        try:
+            import PIL
+            lines.append(f"Версия Pillow: {PIL.__version__}")
+        except Exception:
+            pass
+        d = card_data({"tag": "ТЕСТ", "created_at": now_kyiv().strftime("%Y-%m-%d %H:%M:%S"),
+                       "rank_name": "Админ"}, False)
+        img = render_card(d, None)
+        if img:
+            lines.append("Рисование работает ✅")
+            await message.answer("\n".join(lines))
+            await message.answer_photo(BufferedInputFile(img, "test.png"), caption="Тестовая карточка")
+            return
+        lines.append(f"Рисование не удалось ❌: {_LAST_RENDER_ERROR or 'неизвестная ошибка'}")
+    await message.answer("\n".join(lines))
 
 
 # ==================== SOS: ПОЗВАТЬ ВСЕХ АДМИНОВ ====================
