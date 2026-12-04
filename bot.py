@@ -662,7 +662,7 @@ def extract_admin_tag(text: str):
     """Ищет #TAG в тексте."""
     if not text:
         return None
-    m = re.search(r"#([A-Za-z0-9_]+)", text)
+    m = re.search(r"#([\w]+)", text)
     return m.group(1).upper() if m else None
 
 
@@ -1421,7 +1421,7 @@ async def own_adm_detail(callback: CallbackQuery):
 async def own_add_admin(callback: CallbackQuery, state: FSMContext):
     await state.set_state(PanelStates.waiting_add_admin)
     await callback.message.answer(
-        "Формат: Имя #ТЕГ [норма_минут]\nПример: Закат #Z_K 240\n"
+        "Формат: #ТЕГ [норма_минут]  (или Имя #ТЕГ [норма_минут])\nПример: #рихтер 240\n"
         "Норму можно не писать (по умолчанию 240 мин = 4 часа).\nИли Отмена",
         reply_markup=cancel_kb())
     await callback.answer()
@@ -1434,11 +1434,25 @@ async def own_add_admin_do(message: Message, state: FSMContext):
         await state.clear()
         await message.answer("Отменено", reply_markup=owner_kb())
         return
-    m = re.match(r"(.+?)\s*#([A-Za-z0-9_]+)(?:\s+(\d+))?$", raw)
-    if not m:
-        await message.answer("Формат: Имя #ТЕГ [норма_минут]\nПример: Закат #Z_K 240")
+    parts = raw.split()
+    if parts and parts[-1].lower() in ("мин", "минут", "минуты", "min"):
+        parts.pop()
+    norm = 240
+    if len(parts) >= 2 and parts[-1].isdigit() and (len(parts) >= 3 or parts[0].startswith("#")):
+        norm = int(parts.pop())
+    hash_idx = next((i for i, p in enumerate(parts) if p.startswith("#")), None)
+    if hash_idx is not None:
+        tag = parts[hash_idx].lstrip("#").upper()
+        name = " ".join(parts[:hash_idx]).strip() or tag
+    elif len(parts) >= 2:
+        tag = parts[-1].upper()
+        name = " ".join(parts[:-1]).strip()
+    else:
+        tag, name = "", ""
+    if not name or not re.fullmatch(r"\w+", tag):
+        await message.answer("Формат: #ТЕГ [норма_минут]  или  Имя #ТЕГ [норма_минут]\n"
+                             "Пример: #рихтер 240")
         return
-    name, tag, norm = m.group(1).strip(), m.group(2).upper(), int(m.group(3) or 240)
     await add_admin(name, tag, norm)
     await state.clear()
     await message.answer(f"Добавлен: {name} (#{tag}), норма {norm} мин/сутки.",
@@ -1933,4 +1947,3 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
-
