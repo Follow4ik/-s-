@@ -568,16 +568,17 @@ WELCOME_TEXT = """Здравствуй, с тобой на связи бот «�
 • Бот для анкет — @sky_of_alienation_ankety_bot
 • Техническая поддержка — @tehpoddershka67_bot
 
-Прошу выбрать, какая категория тебе нужна:"""
+Нажми «Взять админа» и выбери, кто тебе нужен. Если срочно — кнопка «🆘 Срочно»."""
 
-BTN_PICK_ADMIN = "Выбрать админа"
+BTN_PICK_ADMIN = "Взять админа"
+BTN_PICK_ADMIN_OLD = "Выбрать админа"
 BTN_REVIEW = "Оставить отзыв"
 BTN_TESTS = "Ресты"
 BTN_SITE = "Наш сайт"
 BTN_NOTES = "Заметки"
 BTN_SOS = "🆘 Позвать админа"
 
-USER_MENU_BUTTONS = {BTN_SOS, BTN_PICK_ADMIN, BTN_REVIEW, BTN_TESTS, BTN_SITE, BTN_NOTES}
+USER_MENU_BUTTONS = {BTN_SOS, BTN_PICK_ADMIN, BTN_PICK_ADMIN_OLD, BTN_REVIEW, BTN_TESTS, BTN_SITE, BTN_NOTES}
 
 
 class PanelStates(StatesGroup):
@@ -616,9 +617,8 @@ def user_menu_kb():
 
 def mode_kb():
     b = InlineKeyboardBuilder()
-    b.button(text="Общение", callback_data="mode:obshchenie")
-    b.button(text="Поддержка", callback_data="mode:podderzhka")
-    b.button(text="Универсал", callback_data="mode:universal")
+    b.button(text="Взять админа", callback_data="fl:g")
+    b.button(text="🆘 Срочно — позвать любого админа", callback_data="sos")
     b.adjust(1)
     return b.as_markup()
 
@@ -879,6 +879,8 @@ def card_data(a, on_shift: bool) -> dict:
         "tag": a["tag"],
         "rank": admin_rank(a),
         "on_shift": on_shift,
+        "gender": GENDER_NAMES.get(a.get("gender")),
+        "cats": [CAT_NAMES[c] for c in admin_cats(a)],
         "in_bot": fmt_in_bot(parse_dt(a.get("created_at"))),
         "online": "сейчас" if on_shift else fmt_when(parse_dt(a.get("last_seen_at"))),
         "last_shift": ("сейчас" if on_shift else
@@ -1599,6 +1601,19 @@ def render_card(d: dict, avatar=None):
     dr.ellipse((px + 26 * S, py + ph // 2 - 8 * S, px + 42 * S, py + ph // 2 + 8 * S), fill=col)
     dr.text((px + 58 * S, py + ph // 2), d["rank"], font=f_rank, fill=col, anchor="lm")
 
+    # то, что выбрал админ: пол и категории
+    chips = ([d["gender"]] if d.get("gender") else []) + list(d.get("cats") or [])
+    cx, cy, ch = nx, 296 * S, 44 * S
+    f_chip = _font(False, 24 * S)
+    for chip in chips:
+        cw = dr.textlength(chip, font=f_chip) + 36 * S
+        if cx + cw > 1130 * S:
+            break
+        dr.rounded_rectangle((cx, cy, cx + cw, cy + ch), radius=ch // 2, fill=(28, 37, 58),
+                             outline=(62, 76, 108), width=2 * S)
+        dr.text((cx + cw / 2, cy + ch / 2), chip, font=f_chip, fill=(205, 213, 235), anchor="mm")
+        cx += cw + 12 * S
+
     # разделитель
     dr.line((70 * S, 352 * S, 1130 * S, 352 * S), fill=(40, 50, 74), width=2 * S)
 
@@ -1633,9 +1648,13 @@ def render_notice(title: str, sub: str = ""):
     return _to_png(img, S)
 
 
-# ==================== ВЫБОР АДМИНА: ЛИСТАЛКА АНКЕТ ====================
+# ==================== ВЫБОР АДМИНА: ШАГИ + ЛИСТАЛКА ====================
 
 _AV_CACHE = {}
+GENDER_LABEL = {"m": "Мальчик", "f": "Девушка", "a": "Без разницы"}
+SOS_BTN_TEXT = "🆘 Срочно — позвать любого админа"
+SOS_OK = "🆘 Позвал всех админов. Кто-то скоро ответит. Пока можешь писать сюда, всё дойдёт."
+SOS_WAIT = "Админов уже позвали, они скоро ответят. Можешь писать сюда, всё дойдёт."
 
 
 async def get_avatar(file_id):
@@ -1655,6 +1674,123 @@ async def get_avatar(file_id):
     _AV_CACHE[file_id] = data
     return data
 
+
+def add_sos(b):
+    b.button(text=SOS_BTN_TEXT, callback_data="sos")
+
+
+def sos_only_kb():
+    b = InlineKeyboardBuilder()
+    add_sos(b)
+    return b.as_markup()
+
+
+# ---------- шаги выбора ----------
+
+FL_TEXT_1 = "Шаг 1 из 3\n\nКого ты хочешь видеть?"
+
+
+def fl_kb_gender():
+    b = InlineKeyboardBuilder()
+    b.button(text="Мальчик", callback_data="fl:c:m")
+    b.button(text="Девушка", callback_data="fl:c:f")
+    b.button(text="Без разницы", callback_data="fl:c:a")
+    add_sos(b)
+    b.adjust(2, 1, 1)
+    return b.as_markup()
+
+
+def fl_kb_cat(g):
+    b = InlineKeyboardBuilder()
+    for k, (_, name) in CATS.items():
+        b.button(text=name, callback_data=f"fl:s:{g}{k}")
+    b.button(text="⬅️ Назад", callback_data="fl:g")
+    add_sos(b)
+    b.adjust(2, 1, 1, 1)
+    return b.as_markup()
+
+
+def fl_kb_shift(g, c):
+    b = InlineKeyboardBuilder()
+    b.button(text="🟢 Только кто сейчас на смене", callback_data=pk_data(c, "1", g, 0))
+    b.button(text="Без разницы", callback_data=pk_data(c, "0", g, 0))
+    b.button(text="⬅️ Назад", callback_data=f"fl:c:{g}")
+    add_sos(b)
+    b.adjust(1, 1, 1, 1)
+    return b.as_markup()
+
+
+async def _swap(callback: CallbackQuery, text: str, kb):
+    """Показать текстовый экран. Если сейчас открыта карточка-фото — заменить её сообщением."""
+    msg = callback.message
+    if msg.photo:
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+        await msg.answer(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+    else:
+        try:
+            await msg.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=kb)
+        except TelegramBadRequest:
+            pass
+
+
+async def set_mode_notify(src, user, mode: str):
+    """Запомнить категорию пользователя и сообщить в группу (только при смене)."""
+    uid = src.from_user.id
+    if not user:
+        await ensure_topic_for_user(src, None)
+        user = await get_user(uid)
+    prev = user.get("mode") or "none"
+    if prev == mode:
+        return
+    await set_user_field(uid, "mode", mode)
+    name = CAT_NAMES[mode]
+    try:
+        await bot.send_message(GROUP_ID, f"Пользователь выбрал: <b>{name}</b>",
+                               message_thread_id=user["topic_id"], parse_mode=ParseMode.HTML)
+        if prev == "none":
+            await bot.send_message(GROUP_ID, f"🔔 Новый пользователь — <b>{name}</b>",
+                                   parse_mode=ParseMode.HTML)
+    except Exception:
+        pass
+    if prev == "none":
+        try:
+            await bot.send_message(uid, "Меню внизу 👇", reply_markup=user_menu_kb())
+        except Exception:
+            pass
+
+
+@router_user.callback_query(F.data.startswith("fl:"))
+async def fl_callback(callback: CallbackQuery):
+    parts = callback.data.split(":")
+    kind = parts[1]
+    if kind == "g":
+        await _swap(callback, FL_TEXT_1, fl_kb_gender())
+    elif kind == "c":
+        g = parts[2] if parts[2] in GENDER_LABEL else "a"
+        await _swap(callback, f"Шаг 2 из 3\n\nВыбрано: {GENDER_LABEL[g]}\n\nЧто тебе нужно?", fl_kb_cat(g))
+    elif kind == "s":
+        g, c = parts[2][0], parts[2][1:]
+        if g not in GENDER_LABEL:
+            g = "a"
+        if c not in CATS:
+            await _swap(callback, f"Шаг 2 из 3\n\nВыбрано: {GENDER_LABEL[g]}\n\nЧто тебе нужно?", fl_kb_cat(g))
+            await callback.answer()
+            return
+        user = await get_user(callback.from_user.id)
+        if user and user.get("banned"):
+            await callback.answer("Заблокирован", show_alert=True)
+            return
+        await set_mode_notify(callback, user, CATS[c][0])
+        await _swap(callback,
+                    f"Шаг 3 из 3\n\nВыбрано: {GENDER_LABEL[g]} · {CATS[c][1]}\n\n"
+                    "Показать только тех, кто сейчас на смене?", fl_kb_shift(g, c))
+    await callback.answer()
+
+
+# ---------- листалка анкет ----------
 
 def pk_data(cat, shift, gender, idx) -> str:
     return f"pk:{cat}{shift}{gender}:{idx}"
@@ -1683,45 +1819,27 @@ def pk_kb(cat, shift, gender, idx, total, tag):
         b.button(text="◀️", callback_data=pk_data(cat, shift, gender, (idx - 1) % total))
         b.button(text=f"{idx + 1}/{total}", callback_data="pk:noop")
         b.button(text="▶️", callback_data=pk_data(cat, shift, gender, (idx + 1) % total))
-        b.button(text="✅ Выбрать этого админа", callback_data=f"pk:ok:{tag}")
+        b.button(text="✅ Взять админа", callback_data=f"pk:ok:{tag}")
         layout += [3, 1]
-    for k, (_, name) in CATS.items():
-        b.button(text=("✅ " if cat == k else "") + name,
-                 callback_data=pk_data("a" if cat == k else k, shift, gender, 0))
-    layout.append(3)
-    b.button(text=("✅ " if shift == "1" else "") + "🟢 Только кто на смене",
-             callback_data=pk_data(cat, "0" if shift == "1" else "1", gender, 0))
-    layout.append(1)
-    for g, name in (("a", "Любой"), ("m", "Мальчик"), ("f", "Девушка")):
-        b.button(text=("✅ " if gender == g else "") + name, callback_data=pk_data(cat, shift, g, 0))
-    layout.append(3)
+    b.button(text="⬅️ Назад", callback_data=f"fl:s:{gender}{cat}")
+    add_sos(b)
+    layout += [1, 1]
     b.adjust(*layout)
     return b.as_markup()
 
 
 async def pk_render(cat, shift, gender, idx):
+    """Возвращает (картинка|None, подпись, клавиатура, пусто?)."""
     res, on = await pk_filtered(cat, shift, gender)
     total = len(res)
     if not total:
-        img = render_notice("Никого не нашлось", "Измени фильтры")
-        return img, "Админов по такому фильтру нет. Попробуй изменить фильтры.", pk_kb(cat, shift, gender, 0, 0, "")
+        return (None, "Никого не нашлось по такому выбору. Вернись назад и измени фильтры.",
+                pk_kb(cat, shift, gender, 0, 0, ""), True)
     idx %= total
     a = res[idx]
     d = card_data(a, a["tag"] in on)
     img = render_card(d, await get_avatar(a.get("avatar_file_id")))
-    return img, card_caption(a, d, stats=img is None), pk_kb(cat, shift, gender, idx, total, a["tag"])
-
-
-async def pk_send(message: Message, cat="a", shift="0", gender="a", idx=0):
-    if not await q1("SELECT 1 AS x FROM admins LIMIT 1"):
-        await message.answer("Админов пока нет. Загляни позже.", reply_markup=user_menu_kb())
-        return
-    img, cap, kb = await pk_render(cat, shift, gender, idx)
-    if img:
-        await message.answer_photo(BufferedInputFile(img, "admin.png"), caption=cap,
-                                   parse_mode=ParseMode.HTML, reply_markup=kb)
-    else:
-        await message.answer(cap, parse_mode=ParseMode.HTML, reply_markup=kb)
+    return img, card_caption(a, d, stats=img is None), pk_kb(cat, shift, gender, idx, total, a["tag"]), False
 
 
 async def do_pick(uid: int, full_name: str, tag: str) -> bool:
@@ -1765,21 +1883,30 @@ async def pk_callback(callback: CallbackQuery):
         extra = " Ему отправлено уведомление." if notified else ""
         try:
             await _edit_any(callback.message,
-                            f"✅ Ты выбрал админа <b>#{esc(tag)}</b>.{extra}\nМожешь писать — сообщения попадут ему.")
+                            f"✅ Ты взял админа <b>#{esc(tag)}</b>.{extra}\nМожешь писать — сообщения попадут ему.",
+                            sos_only_kb())
         except TelegramBadRequest:
             pass
         await callback.answer()
         return
     st, idx = parts[1], int(parts[2])
     cat, shift, gender = st[0], st[1], st[2]
-    img, cap, kb = await pk_render(cat, shift, gender, idx)
+    img, cap, kb, empty = await pk_render(cat, shift, gender, idx)
+    msg = callback.message
     try:
-        if callback.message.photo and img:
-            await callback.message.edit_media(
+        if empty or not img:
+            await _swap(callback, cap, kb)
+        elif msg.photo:
+            await msg.edit_media(
                 InputMediaPhoto(media=BufferedInputFile(img, "admin.png"), caption=cap,
                                 parse_mode=ParseMode.HTML), reply_markup=kb)
         else:
-            await _edit_any(callback.message, cap, kb)
+            try:
+                await msg.delete()
+            except Exception:
+                pass
+            await msg.answer_photo(BufferedInputFile(img, "admin.png"), caption=cap,
+                                   parse_mode=ParseMode.HTML, reply_markup=kb)
     except TelegramBadRequest as e:
         logger.info("pk edit: %s", e)
     await callback.answer()
@@ -1802,21 +1929,22 @@ async def sos_recipients(exclude_id: int):
     return [r["user_id"] for r in rows]
 
 
-async def sos_call(message: Message, user):
-    uid = message.from_user.id
+async def sos_dispatch(src, user) -> bool:
+    """Позвать всех админов. src — Message или CallbackQuery. False — слишком частый вызов."""
+    uid = src.from_user.id
     now = now_kyiv().timestamp()
     if now - _sos_last.get(uid, 0) < SOS_COOLDOWN_SEC:
-        await message.answer("Админов уже позвали, они скоро ответят. "
-                             "Можешь писать сюда, всё дойдёт.", reply_markup=user_menu_kb())
-        return
+        return False
     _sos_last[uid] = now
 
-    topic_id, _ = await ensure_topic_for_user(message, user)
-    who = message.from_user.full_name or "Пользователь"
+    topic_id, _ = await ensure_topic_for_user(src, user)
+    u = await get_user(uid)
+    if u and (u.get("mode") in (None, "none")):
+        await set_user_field(uid, "mode", "universal")   # чтобы после вызова можно было писать
+    who = src.from_user.full_name or "Пользователь"
     text = (f"🆘 {who} просит, чтобы кто-нибудь ответил прямо сейчас.\n"
             f"Ветка: {topic_link(topic_id)}")
 
-    # отметка в самой ветке
     try:
         await bot.send_message(GROUP_ID, "🆘 Пользователь позвал админов", message_thread_id=topic_id)
     except Exception:
@@ -1832,9 +1960,28 @@ async def sos_call(message: Message, user):
         except Exception:
             pass
     _sos_msgs[uid] = sent
+    return True
 
-    await message.answer("🆘 Позвал всех админов. Кто-то скоро ответит. "
-                         "Пока можешь писать сюда, всё дойдёт.", reply_markup=user_menu_kb())
+
+async def sos_call(message: Message, user):
+    ok = await sos_dispatch(message, user)
+    await message.answer(SOS_OK if ok else SOS_WAIT, reply_markup=user_menu_kb())
+
+
+@router_user.callback_query(F.data == "sos")
+async def sos_button(callback: CallbackQuery):
+    user = await get_user(callback.from_user.id)
+    if user and user.get("banned"):
+        await callback.answer("Заблокирован", show_alert=True)
+        return
+    ok = await sos_dispatch(callback, user)
+    await callback.answer("🆘 Позвал всех админов, скоро кто-то ответит." if ok
+                          else "Админов уже позвали, они скоро ответят.", show_alert=True)
+    if ok:
+        try:
+            await bot.send_message(callback.from_user.id, SOS_OK, reply_markup=user_menu_kb())
+        except Exception:
+            pass
 
 
 @router_user.callback_query(F.data.startswith("sos_take:"))
@@ -1880,8 +2027,11 @@ async def handle_user_menu(message: Message, user) -> bool:
         await sos_call(message, user)
         return True
 
-    if text == BTN_PICK_ADMIN:
-        await pk_send(message)
+    if text in (BTN_PICK_ADMIN, BTN_PICK_ADMIN_OLD):
+        if not await q1("SELECT 1 AS x FROM admins LIMIT 1"):
+            await message.answer("Админов пока нет. Загляни позже.", reply_markup=user_menu_kb())
+        else:
+            await message.answer(FL_TEXT_1, reply_markup=fl_kb_gender())
         return True
 
     if text == BTN_REVIEW:
