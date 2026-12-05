@@ -1,3 +1,4 @@
-aiogram
-aiosqlite
-pillow
+aiogram>=3.4,<4
+aiosqlite>=0.19
+aiohttp>=3.9
+pillow>=10.0
